@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 
-export const db = new DatabaseSync(process.env.DB_FILE || 'krikbuzz.db');
+const defaultDbFile = process.env.VERCEL ? '/tmp/krikbuzz.db' : 'krikbuzz.db';
+export const db = new DatabaseSync(process.env.DB_FILE || defaultDbFile);
 
 db.exec(`
   PRAGMA journal_mode=WAL;

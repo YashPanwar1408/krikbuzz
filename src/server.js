@@ -163,6 +163,16 @@ function tick() {
   return b;
 }
 
+const intervalMs = Math.max(100, Math.min(Number(BALL_MS) || 2500, 3000));
+
+function ensureServerlessTick() {
+  if (!process.env.VERCEL) return;
+  const b = M.last();
+  if (!b || Date.now() - (b.at || 0) >= intervalMs) {
+    tick();
+  }
+}
+
 async function route(req, res) {
   const u = new URL(req.url, 'http://x');
   const path = u.pathname;
@@ -180,13 +190,15 @@ async function route(req, res) {
   }
 
   if (m === 'GET' && path === '/api/health') return send(200, { status: 'ok' });
+  if (path === '/ws') return send(426, { error: 'Upgrade to WebSocket required (use a container host like Render/Railway/Fly for live WS)' });
 
   if (m === 'GET' && path === '/api/auth/me') {
     return send(200, { user: auth(req) });
   }
 
   if (m === 'POST' && /^\/api\/auth\/(signup|login)$/.test(path)) {
-    limit('auth:' + req.socket.remoteAddress, 100);
+    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim();
+    limit('auth:' + ip, 100);
     const d = await body(req);
     const email = text(d.email, 100, 'email').toLowerCase();
     const pw = text(d.password, 100, 'password');
@@ -214,6 +226,7 @@ async function route(req, res) {
   }
 
   if (m === 'GET' && path === '/api/matches') {
+    ensureServerlessTick();
     const b = M.last();
     return send(200, {
       matches: [
@@ -233,6 +246,7 @@ async function route(req, res) {
   if (id !== 'demo') throw [404, 'Not found'];
 
   if (m === 'GET' && action === 'balls') {
+    ensureServerlessTick();
     const seq = Number(u.searchParams.get('since')) || 0;
     return send(200, {
       balls: M.since(seq).map((b) => ({ ...b, commentary: b.commentary || AI.template(b) })),
@@ -307,67 +321,70 @@ async function route(req, res) {
   throw [404, 'Not found'];
 }
 
-const server = http.createServer((req, res) =>
-  route(req, res).catch((e) => {
+export function handleRequest(req, res) {
+  return route(req, res).catch((e) => {
     const [code, error] = Array.isArray(e) ? e : [500, 'Server error'];
     if (code === 500) console.error(e);
     res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify({ error }));
-  })
-);
-
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
-
-wss.on('connection', (ws, req) => {
-  const p = new URL(req.url, 'http://x').searchParams;
-  if (p.get('matchId') !== 'demo') return ws.close(1008, 'Unknown match');
-
-  ws.alive = true;
-  ws.on('pong', () => (ws.alive = true));
-  ws.on('error', () => {});
-  ws.on('close', () => clients.delete(ws));
-
-  // Replay and subscribe run in one synchronous turn so no live ball can slip between them.
-  if (p.has('since')) {
-    const sinceSeq = Number(p.get('since')) || 0;
-    for (const b of M.since(sinceSeq)) {
-      ws.send(JSON.stringify(b));
-    }
-  }
-
-  for (const c of q('SELECT name, text, at FROM chat ORDER BY id DESC LIMIT 30').reverse()) {
-    ws.send(JSON.stringify({ type: 'chat', ...c }));
-  }
-
-  const scorecard = getCurrentScorecard();
-  if (scorecard) {
-    ws.send(JSON.stringify({ type: 'scorecard', seq: M.last()?.seq || 0, scorecard }));
-  }
-
-  clients.add(ws);
-});
-
-const heartbeat = setInterval(() => {
-  for (const c of clients) {
-    if (!c.alive) {
-      c.terminate();
-      continue;
-    }
-    c.alive = false;
-    c.ping();
-  }
-}, 15000);
-
-const intervalMs = Math.max(100, Math.min(Number(BALL_MS) || 2500, 3000));
-const simTimer = SIMULATOR !== 'false' ? setInterval(tick, intervalMs) : null;
-
-function shutdown() {
-  clearInterval(heartbeat);
-  if (simTimer) clearInterval(simTimer);
-  bus.close();
-  wss.close(() => server.close(() => process.exit(0)));
+  });
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
 
-server.listen(PORT, () => console.log(`Krikbuzz Live listening on http://localhost:${PORT} (hub=${bus.mode})`));
+const server = http.createServer(handleRequest);
+
+if (!process.env.VERCEL) {
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 });
+
+  wss.on('connection', (ws, req) => {
+    const p = new URL(req.url, 'http://x').searchParams;
+    if (p.get('matchId') !== 'demo') return ws.close(1008, 'Unknown match');
+
+    ws.alive = true;
+    ws.on('pong', () => (ws.alive = true));
+    ws.on('error', () => {});
+    ws.on('close', () => clients.delete(ws));
+
+    // Replay and subscribe run in one synchronous turn so no live ball can slip between them.
+    if (p.has('since')) {
+      const sinceSeq = Number(p.get('since')) || 0;
+      for (const b of M.since(sinceSeq)) {
+        ws.send(JSON.stringify(b));
+      }
+    }
+
+    for (const c of q('SELECT name, text, at FROM chat ORDER BY id DESC LIMIT 30').reverse()) {
+      ws.send(JSON.stringify({ type: 'chat', ...c }));
+    }
+
+    const scorecard = getCurrentScorecard();
+    if (scorecard) {
+      ws.send(JSON.stringify({ type: 'scorecard', seq: M.last()?.seq || 0, scorecard }));
+    }
+
+    clients.add(ws);
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const c of clients) {
+      if (!c.alive) {
+        c.terminate();
+        continue;
+      }
+      c.alive = false;
+      c.ping();
+    }
+  }, 15000);
+
+  const simTimer = SIMULATOR !== 'false' ? setInterval(tick, intervalMs) : null;
+
+  function shutdown() {
+    clearInterval(heartbeat);
+    if (simTimer) clearInterval(simTimer);
+    bus.close();
+    wss.close(() => server.close(() => process.exit(0)));
+  }
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  server.listen(PORT, () => console.log(`Krikbuzz Live listening on http://localhost:${PORT} (hub=${bus.mode})`));
+}

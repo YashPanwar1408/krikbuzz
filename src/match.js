@@ -100,6 +100,7 @@ export function nextBall(prev, rand = Math.random) {
   b.next = { striker, other };
   b.overs = `${Math.floor(b.legalBalls / 6)}.${b.legalBalls % 6}`;
   b.runRate = b.legalBalls ? +(b.runs * 6 / b.legalBalls).toFixed(2) : 0;
+  b.at = Date.now();
   return b;
 }
 

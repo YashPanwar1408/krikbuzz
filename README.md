@@ -28,6 +28,11 @@ Open `http://localhost:3000` in your browser.
 
 > `.env` is loaded automatically on startup by `src/env.js` without overriding explicit process environment variables.
 
+## Deployment
+
+- **Recommended (Full WebSockets + Persistent Disk + Background Simulator):** Deploy via the included `Dockerfile` or `render.yaml` on **Render**, **Railway**, or **Fly.io** (single instance with persistent disk for `DB_FILE`, or multiple instances with `REDIS_URL`).
+- **Vercel (`vercel.json` + `api/index.js`):** Included so the UI (`public/`) and REST API (`api/index.js`) deploy cleanly without `404 DEPLOYMENT_NOT_FOUND`. Note that Vercel serverless functions use ephemeral `/tmp` storage and cannot hold long-lived multi-client WebSocket broadcasts or background `setInterval` timers, so the client automatically switches to HTTP sync (`LIVE (HTTP Sync)`) when WebSockets are unavailable.
+
 ## Environment Variables
 
 | Variable | Default | Description |

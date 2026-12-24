@@ -885,6 +885,8 @@
     let scorecardCache = null;
     let myPredictions = [];
     let flashTimer = null;
+    let wsOpen = false;
+    let wsFailCount = 0;
     const seenBallSeqs = new Set();
 
     try {
@@ -1381,7 +1383,10 @@
       const textVal = $('ct').value.trim();
       if (!textVal) return;
       const d = await apiCall(API + 'chat', { text: textVal });
-      if (d) $('ct').value = '';
+      if (d) {
+        $('ct').value = '';
+        if (!wsOpen) appendChat(d);
+      }
     };
 
     // Admin Simulate
@@ -1401,6 +1406,8 @@
       let replayMode = true;
 
       ws.onopen = () => {
+        wsOpen = true;
+        wsFailCount = 0;
         retryMs = 500;
         setNetStatus('live', 'LIVE');
         $('chat').innerHTML = '<li class="empty">No messages yet. Say hello!</li>';
@@ -1437,11 +1444,30 @@
       };
 
       ws.onclose = () => {
-        setNetStatus(navigator.onLine ? 'reconnecting' : 'offline', navigator.onLine ? 'Reconnecting…' : 'Offline (Cached)');
+        wsOpen = false;
+        wsFailCount += 1;
+        if (!navigator.onLine) {
+          setNetStatus('offline', 'Offline (Cached)');
+        } else if (wsFailCount >= 2) {
+          setNetStatus('live', 'LIVE (HTTP Sync)');
+        } else {
+          setNetStatus('reconnecting', 'Reconnecting…');
+        }
         const jitter = Math.floor(Math.random() * 250);
         setTimeout(connectWS, retryMs + jitter);
         retryMs = Math.min(retryMs * 2, 8000);
       };
+    }
+
+    async function pollFallback() {
+      if (wsOpen || !navigator.onLine) return;
+      const d = await apiCall(`${API}balls?since=${seq}`, null, { silent: true });
+      if (d?.balls?.length) {
+        for (const b of d.balls) handleBall(b, true);
+        refreshMatchSnapshot();
+      } else {
+        refreshMatchSnapshot();
+      }
     }
 
     window.addEventListener('online', () => setNetStatus('reconnecting', 'Back online…'));
@@ -1468,6 +1494,7 @@
 
       refreshLeaderboard();
       connectWS();
+      setInterval(pollFallback, 2500);
       setInterval(refreshLeaderboard, 15000);
     })();
   </script>

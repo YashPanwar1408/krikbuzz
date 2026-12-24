@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: DB_FILE
+        value: /tmp/krikbuzz.db
+      - key: BALL_MS
+        value: "2500"
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: LLM_URL
+        value: https://api.groq.com/openai/v1/chat/completions
+      - key: SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
